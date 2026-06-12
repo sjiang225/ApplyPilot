@@ -39,8 +39,14 @@ IMPORTANT FACTORS:
 
 RESPOND IN EXACTLY THIS FORMAT (no other text):
 SCORE: [1-10]
+LEVEL: [junior|senior|unclear]
 KEYWORDS: [comma-separated ATS keywords from the job description that match or could match the candidate]
-REASONING: [2-3 sentences explaining the score]"""
+REASONING: [2-3 sentences explaining the score]
+
+LEVEL definitions:
+- junior: open to new grads, interns, or fresh PhDs -- no hard industry-experience requirement, or PhD explicitly substitutes for experience ("5+ years OR a PhD" counts as junior)
+- senior: explicitly requires 4+ years of industry experience with no academic substitution
+- unclear: the posting does not make the experience requirement clear"""
 
 
 def _parse_score_response(response: str) -> dict:
@@ -55,6 +61,7 @@ def _parse_score_response(response: str) -> dict:
     score = 0
     keywords = ""
     reasoning = response
+    seniority = None
 
     for line in response.split("\n"):
         line = line.strip()
@@ -64,12 +71,17 @@ def _parse_score_response(response: str) -> dict:
                 score = max(1, min(10, score))
             except (AttributeError, ValueError):
                 score = 0
+        elif line.startswith("LEVEL:"):
+            level = line.replace("LEVEL:", "").strip().lower()
+            if level in ("junior", "senior", "unclear"):
+                seniority = level
         elif line.startswith("KEYWORDS:"):
             keywords = line.replace("KEYWORDS:", "").strip()
         elif line.startswith("REASONING:"):
             reasoning = line.replace("REASONING:", "").strip()
 
-    return {"score": score, "keywords": keywords, "reasoning": reasoning}
+    return {"score": score, "keywords": keywords, "reasoning": reasoning,
+            "seniority": seniority}
 
 
 def score_job(resume_text: str, job: dict) -> dict:
@@ -151,8 +163,10 @@ def run_scoring(limit: int = 0, rescore: bool = False, workers: int = 1) -> dict
         with _db_lock:
             thread_conn = get_connection()
             thread_conn.execute(
-                "UPDATE jobs SET fit_score = ?, score_reasoning = ?, scored_at = ? WHERE url = ?",
-                (result["score"], f"{result['keywords']}\n{result['reasoning']}", now, job["url"]),
+                "UPDATE jobs SET fit_score = ?, score_reasoning = ?, scored_at = ?, "
+                "seniority = COALESCE(?, seniority) WHERE url = ?",
+                (result["score"], f"{result['keywords']}\n{result['reasoning']}", now,
+                 result.get("seniority"), job["url"]),
             )
             thread_conn.commit()
         return result

@@ -37,12 +37,13 @@ VALID_STAGES = ("discover", "enrich", "score", "tailor", "cover", "pdf")
 def _bootstrap() -> None:
     """Common setup: load env, create dirs, init DB."""
     from applypilot.config import load_env, ensure_dirs
-    from applypilot.database import init_db, update_regions
+    from applypilot.database import init_db, update_regions, update_seniority
 
     load_env()
     ensure_dirs()
     conn = init_db()
-    update_regions(conn)  # tag new rows with region (e.g. US East Coast)
+    update_regions(conn)    # tag new rows with region (e.g. US East Coast)
+    update_seniority(conn)  # heuristic level tags (LLM refines at score time)
 
 
 def _version_callback(value: bool) -> None:

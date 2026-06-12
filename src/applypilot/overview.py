@@ -100,11 +100,12 @@ def collect_stats(role: str, db_path: Path, now: datetime) -> dict:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
         sel_posted = "date_posted" if "date_posted" in cols else "NULL AS date_posted"
         sel_short = "shortlisted" if "shortlisted" in cols else "NULL AS shortlisted"
+        sel_level = "seniority" if "seniority" in cols else "NULL AS seniority"
         hidden_clause = "WHERE COALESCE(hidden, 0) != 1" if "hidden" in cols else ""
         rows = conn.execute(
             f"SELECT url, title, site, location, application_url, fit_score, "
             f"       discovered_at, {sel_posted}, tailored_resume_path, applied_at, "
-            f"       apply_status, {sel_short} "
+            f"       apply_status, {sel_short}, {sel_level} "
             f"FROM jobs {hidden_clause}"
         ).fetchall()
     finally:
@@ -158,6 +159,7 @@ def collect_stats(role: str, db_path: Path, now: datetime) -> dict:
                 "key": r["url"],  # DB primary key, used by the hide endpoint
                 "posted_h": posted_h,
                 "east": classify_region(r["location"]) == "east",
+                "level": r["seniority"] or "unclear",
                 "title": r["title"] or "",
                 "site": site,
                 "location": r["location"] or "",
@@ -383,6 +385,9 @@ td a:hover {{ text-decoration:underline; }}
 .pill.in_progress {{ background:#fcf0d3; color:#946d00; }}
 .pill.new, .pill.manual {{ background:#efede8; color:#6e6a60; }}
 .pill.east {{ background:#d9f0f4; color:#0b7285; }}
+.pill.junior {{ background:#dcefdc; color:#1f7a2e; }}
+.pill.senior {{ background:#fce8d8; color:#ad5700; }}
+.pill.lvl-unclear {{ background:#efede8; color:#a39e93; }}
 .role-tag {{ font-weight:700; font-size:11px; }}
 .star {{ color:#e8a912; }}
 </style>
@@ -427,12 +432,17 @@ td a:hover {{ text-decoration:underline; }}
   <button class="fbtn" id="appliedonly">Applied only</button>
   <button class="fbtn" id="eastonly">East Coast only</button>
   <span style="width:14px"></span>
+  <button class="fbtn lbtn active" data-lvl="__all__">ALL LEVELS</button>
+  <button class="fbtn lbtn" data-lvl="junior">NG / Junior</button>
+  <button class="fbtn lbtn" data-lvl="senior">Senior</button>
+  <button class="fbtn lbtn" data-lvl="unclear">Unclear</button>
+  <span style="width:14px"></span>
   <button class="fbtn" id="resetsort" title="Back to default: freshest discovered first">↺ Reset sort</button>
 </div>
 <table>
 <thead><tr><th>Role</th><th class="sortable" data-sort="age_h">Discovered <span class="arrow"></span></th>
 <th class="sortable" data-sort="posted_h">Posted <span class="arrow"></span></th>
-<th>Title</th><th>Platform</th><th>ATS</th>
+<th>Title</th><th>Level</th><th>Platform</th><th>ATS</th>
 <th class="sortable" data-sort="score">Score <span class="arrow"></span></th>
 <th>Status</th><th></th></tr></thead>
 <tbody id="jobs"></tbody>
@@ -442,6 +452,7 @@ td a:hover {{ text-decoration:underline; }}
 <script>
 const DATA = {table_json};
 let win = 72, role = "__all__", appliedOnly = false, eastOnly = false, basis = "age_h";
+let lvl = "__all__";
 // Multi-sort chain in CLICK ORDER: first clicked column = primary sort,
 // each new column clicked is appended as the next tiebreaker. Clicking a
 // column already in the chain only flips its direction (position is kept,
@@ -501,7 +512,8 @@ function render() {{
     .filter(j => j[basis] != null && j[basis] <= win)
     .filter(j => role === "__all__" || j.role === role)
     .filter(j => !appliedOnly || j.status === "applied")
-    .filter(j => !eastOnly || j.east);
+    .filter(j => !eastOnly || j.east)
+    .filter(j => lvl === "__all__" || j.level === lvl);
   rows.sort((a, b) => {{
     for (const {{key, dir}} of (sortChain.length ? sortChain : DEFAULT_CHAIN)) {{
       const av = a[key], bv = b[key];
@@ -519,6 +531,8 @@ function render() {{
       <td class="muted">${{fmtPosted(j.posted_h)}}</td>
       <td>${{j.shortlisted ? '<span class="star">★</span> ' : ''}}<a href="${{j.url}}" target="_blank">${{j.title}}</a>
           <div class="muted">${{j.location}}${{j.east ? ' <span class="pill east">美东</span>' : ''}}</div></td>
+      <td><span class="pill ${{j.level === "unclear" ? "lvl-unclear" : j.level}}">${{
+          j.level === "junior" ? "NG ✓" : j.level}}</span></td>
       <td>${{j.site}}</td>
       <td>${{j.ats}}</td>
       <td>${{j.score ?? "—"}}</td>
@@ -563,6 +577,10 @@ document.getElementById("appliedonly").onclick = (e) => {{
 document.getElementById("eastonly").onclick = (e) => {{
   eastOnly = !eastOnly; e.target.classList.toggle("active"); render();
 }};
+document.querySelectorAll("[data-lvl]").forEach(b => b.onclick = () => {{
+  document.querySelectorAll("[data-lvl]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); lvl = b.dataset.lvl; render();
+}});
 document.getElementById("jobs").addEventListener("click", (e) => {{
   const hide = e.target.closest(".hide-btn");
   if (hide) {{ hideJob(decodeURIComponent(hide.dataset.key), hide.dataset.role); return; }}

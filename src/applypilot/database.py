@@ -197,6 +197,10 @@ _ALL_COLUMNS: dict[str, str] = {
     "region": "TEXT",
     # Manually dismissed from the dashboard (kept in DB so re-discovery dedups against it)
     "hidden": "INTEGER",
+    # Seniority classification: junior (NG/PhD-friendly/intern), senior
+    # (explicit industry-experience requirement), unclear. Set by the LLM at
+    # score time; heuristically backfilled for unscored rows.
+    "seniority": "TEXT",
     # Job type (internship, full-time, contract, etc.)
     "job_type": "TEXT",
 }
@@ -276,6 +280,84 @@ def classify_region(location: str | None) -> str | None:
     if is_remote:
         return None
     return "other"
+
+
+# ---------------------------------------------------------------------------
+# Seniority heuristic (LLM classification at score time takes precedence)
+# ---------------------------------------------------------------------------
+
+_JUNIOR_TITLE = (
+    "intern", "new grad", "new graduate", "university grad", "campus",
+    "entry level", "entry-level", "junior", "early career", "early in career",
+    "phd", "graduate program", "associate ",
+)
+_SENIOR_TITLE = (
+    "senior", "sr.", "sr ", "staff", "principal", "lead ", "tech lead",
+    "manager", "director", "head of", "vp ", "vice president", "architect",
+    "distinguished", "fellow",
+)
+# Description phrases meaning a new grad / fresh PhD is acceptable
+_NG_FRIENDLY = (
+    "new grad", "recent graduate", "recent phd", "phd or equivalent",
+    "or a phd", "phd in lieu", "phd may substitute", "in lieu of experience",
+    "no industry experience required", "0-2 years", "0 to 2 years",
+    "early career", "university graduate", "graduating student",
+)
+_YEARS_RE = re.compile(r"(\d+)\s*\+?\s*(?:or more\s+)?years?", re.IGNORECASE)
+
+
+def classify_seniority(title: str | None, description: str | None = None) -> str | None:
+    """Heuristic seniority guess: "junior", "senior", or "unclear".
+
+    junior  -- open to new grads / fresh PhDs / interns (no hard industry-
+               experience gate)
+    senior  -- explicitly requires 4+ years of industry experience
+    unclear -- cannot tell from title/description
+    """
+    t = (title or "").lower()
+    if any(k in t for k in _SENIOR_TITLE):
+        return "senior"
+    if any(k in t for k in _JUNIOR_TITLE):
+        return "junior"
+
+    d = (description or "").lower()
+    if not d:
+        return "unclear"
+    # PhD-substitution / NG-friendly language wins over a years figure,
+    # because "5+ years OR a PhD" should NOT gate out a fresh PhD.
+    if any(p in d for p in _NG_FRIENDLY):
+        return "junior"
+    years = [int(m) for m in _YEARS_RE.findall(d)]
+    if years:
+        top = max(years)
+        if top >= 4:
+            return "senior"
+        if top <= 2:
+            return "junior"
+    return "unclear"
+
+
+def update_seniority(conn: sqlite3.Connection | None = None) -> int:
+    """Heuristically backfill seniority for rows not yet classified.
+
+    Only touches NULL rows -- LLM classifications written at score time are
+    never overwritten. Safe to call on every startup.
+    """
+    if conn is None:
+        conn = get_connection()
+
+    rows = conn.execute(
+        "SELECT url, title, full_description FROM jobs WHERE seniority IS NULL"
+    ).fetchall()
+    tagged = 0
+    for url, title, desc in rows:
+        level = classify_seniority(title, desc)
+        if level:
+            conn.execute("UPDATE jobs SET seniority = ? WHERE url = ?", (level, url))
+            tagged += 1
+    if tagged:
+        conn.commit()
+    return tagged
 
 
 def update_regions(conn: sqlite3.Connection | None = None) -> int:
