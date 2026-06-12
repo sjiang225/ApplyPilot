@@ -388,6 +388,8 @@ td a:hover {{ text-decoration:underline; }}
 .pill.junior {{ background:#dcefdc; color:#1f7a2e; }}
 .pill.senior {{ background:#fce8d8; color:#ad5700; }}
 .pill.lvl-unclear {{ background:#efede8; color:#a39e93; }}
+.dup-badge {{ font-size:10px; color:#9c6bce; background:#f1e8fa; border-radius:8px;
+             padding:1px 6px; font-weight:600; vertical-align:middle; }}
 .role-tag {{ font-weight:700; font-size:11px; }}
 .star {{ color:#e8a912; }}
 </style>
@@ -461,34 +463,33 @@ let lvl = "__all__";
 let sortChain = [];
 const DEFAULT_CHAIN = [{{key: "age_h", dir: 1}}];
 
-// Hidden jobs: server mode writes to the DB; file:// mode falls back to localStorage
+// Hidden jobs: server mode writes to the DB; file:// mode falls back to localStorage.
+// Both apply/hide propagate across ALL workspaces containing the same URL.
 const SERVED = location.protocol.startsWith("http");
 const lsHidden = new Set(JSON.parse(localStorage.getItem("apHidden") || "[]"));
 
-function markApplied(key, jrole) {{
+function markApplied(key) {{
   if (!SERVED) {{
     alert("标记申请需要 serve 模式：applypilot overview --serve");
     return;
   }}
-  const j = DATA.find(x => x.key === key && x.role === jrole);
-  if (j) j.status = "applied";
+  DATA.forEach(j => {{ if (j.key === key) j.status = "applied"; }});
   fetch("/api/applied", {{method: "POST",
     headers: {{"Content-Type": "application/json"}},
-    body: JSON.stringify({{url: key, role: jrole}})}})
+    body: JSON.stringify({{url: key}})}})
     .catch(() => alert("Failed to persist -- is the server still running?"));
   render();
 }}
 
-function hideJob(key, jrole) {{
-  const i = DATA.findIndex(j => j.key === key && j.role === jrole);
-  if (i >= 0) DATA.splice(i, 1);
+function hideJob(key) {{
+  for (let i = DATA.length - 1; i >= 0; i--) if (DATA[i].key === key) DATA.splice(i, 1);
   if (SERVED) {{
     fetch("/api/hide", {{method: "POST",
       headers: {{"Content-Type": "application/json"}},
-      body: JSON.stringify({{url: key, role: jrole}})}})
+      body: JSON.stringify({{url: key}})}})
       .catch(() => alert("Failed to persist -- is the server still running?"));
   }} else {{
-    lsHidden.add(jrole + "|" + key);
+    lsHidden.add(key);
     localStorage.setItem("apHidden", JSON.stringify([...lsHidden]));
   }}
   render();
@@ -508,7 +509,10 @@ function fmtPosted(h) {{  // day-granularity: boards only expose the date
 }}
 
 function render() {{
-  const rows = DATA.filter(j => !lsHidden.has(j.role + "|" + j.key))
+  // Workspace-overlap counts for the ×N badge (computed on the live dataset)
+  const dupCount = new Map();
+  DATA.forEach(j => dupCount.set(j.key, (dupCount.get(j.key) || 0) + 1));
+  const rows = DATA.filter(j => !lsHidden.has(j.key))
     .filter(j => j[basis] != null && j[basis] <= win)
     .filter(j => role === "__all__" || j.role === role)
     .filter(j => !appliedOnly || j.status === "applied")
@@ -529,7 +533,8 @@ function render() {{
       <td><span class="role-tag" style="color:${{j.color}}">${{j.role.toUpperCase()}}</span></td>
       <td class="muted">${{fmtAge(j.age_h)}}</td>
       <td class="muted">${{fmtPosted(j.posted_h)}}</td>
-      <td>${{j.shortlisted ? '<span class="star">★</span> ' : ''}}<a href="${{j.url}}" target="_blank">${{j.title}}</a>
+      <td>${{j.shortlisted ? '<span class="star">★</span> ' : ''}}<a href="${{j.url}}" target="_blank">${{j.title}}</a>${{
+          dupCount.get(j.key) > 1 ? ` <span class="dup-badge" title="appears in ${{dupCount.get(j.key)}} role workspaces">×${{dupCount.get(j.key)}}</span>` : ''}}
           <div class="muted">${{j.location}}${{j.east ? ' <span class="pill east">美东</span>' : ''}}</div></td>
       <td><span class="pill ${{j.level === "unclear" ? "lvl-unclear" : j.level}}">${{
           j.level === "junior" ? "NG ✓" : j.level}}</span></td>
@@ -538,10 +543,10 @@ function render() {{
       <td>${{j.score ?? "—"}}</td>
       <td>${{pill(j.status)}}</td>
       <td class="actions">${{j.status === "applied" ? "" :
-          `<button class="mark-btn" title="Mark as applied"
-            data-key="${{encodeURIComponent(j.key)}}" data-role="${{j.role}}">✓</button>`}}<button
-          class="hide-btn" title="Remove from dashboard (kept in DB)"
-          data-key="${{encodeURIComponent(j.key)}}" data-role="${{j.role}}">✕</button></td>
+          `<button class="mark-btn" title="Mark as applied (all role workspaces)"
+            data-key="${{encodeURIComponent(j.key)}}">✓</button>`}}<button
+          class="hide-btn" title="Remove from dashboard, all role workspaces (kept in DB)"
+          data-key="${{encodeURIComponent(j.key)}}">✕</button></td>
     </tr>`).join("");
   let note = rows.length + " job(s)";
   if (basis === "posted_h") {{
@@ -583,9 +588,9 @@ document.querySelectorAll("[data-lvl]").forEach(b => b.onclick = () => {{
 }});
 document.getElementById("jobs").addEventListener("click", (e) => {{
   const hide = e.target.closest(".hide-btn");
-  if (hide) {{ hideJob(decodeURIComponent(hide.dataset.key), hide.dataset.role); return; }}
+  if (hide) {{ hideJob(decodeURIComponent(hide.dataset.key)); return; }}
   const mark = e.target.closest(".mark-btn");
-  if (mark) markApplied(decodeURIComponent(mark.dataset.key), mark.dataset.role);
+  if (mark) markApplied(decodeURIComponent(mark.dataset.key));
 }});
 function updateArrows() {{
   document.querySelectorAll("th.sortable").forEach(th => {{
@@ -652,30 +657,32 @@ def open_overview(output_path: str | None = None) -> None:
 
 # ── Serve mode (live dashboard with working hide buttons) ────────────────
 
-def _hide_job(db_path: Path, url: str) -> None:
-    """Mark a job hidden in its workspace database (adds the column if missing)."""
+def _hide_job(db_path: Path, url: str) -> int:
+    """Mark a job hidden in one workspace DB. Returns affected row count."""
     conn = sqlite3.connect(db_path)
     try:
         try:
-            conn.execute("UPDATE jobs SET hidden = 1 WHERE url = ?", (url,))
+            cur = conn.execute("UPDATE jobs SET hidden = 1 WHERE url = ?", (url,))
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE jobs ADD COLUMN hidden INTEGER")
-            conn.execute("UPDATE jobs SET hidden = 1 WHERE url = ?", (url,))
+            cur = conn.execute("UPDATE jobs SET hidden = 1 WHERE url = ?", (url,))
         conn.commit()
+        return cur.rowcount
     finally:
         conn.close()
 
 
-def _mark_applied(db_path: Path, url: str) -> None:
-    """Mark a job as manually applied (same effect as `apply --mark-applied`)."""
+def _mark_applied(db_path: Path, url: str) -> int:
+    """Mark a job as manually applied in one workspace DB. Returns row count."""
     now = datetime.now(timezone.utc).isoformat()
     conn = sqlite3.connect(db_path)
     try:
-        conn.execute(
+        cur = conn.execute(
             "UPDATE jobs SET applied_at = ?, apply_status = 'applied' WHERE url = ?",
             (now, url),
         )
         conn.commit()
+        return cur.rowcount
     finally:
         conn.close()
 
@@ -712,13 +719,16 @@ def serve_overview(port: int = 8765) -> None:
             length = int(self.headers.get("Content-Length", 0))
             try:
                 data = json.loads(self.rfile.read(length))
-                role, url = data["role"], data["url"]
-                db_map = dict(discover_workspaces())
-                if role not in db_map:
-                    raise KeyError(f"unknown workspace: {role}")
-                actions[self.path](db_map[role], url)
-                log_srv.info("%s [%s] %s", self.path, role, url[:80])
-                body = b'{"ok": true}'
+                url = data["url"]
+                # Propagate to EVERY workspace containing this URL, so a job
+                # applied/dismissed from one role's view can't resurface in
+                # another role's view (cross-role double-apply prevention).
+                touched = 0
+                for _role, db in discover_workspaces():
+                    touched += actions[self.path](db, url)
+                log_srv.info("%s -> %d workspace row(s): %s",
+                             self.path, touched, url[:80])
+                body = json.dumps({"ok": True, "rows": touched}).encode()
                 self.send_response(200)
             except Exception as e:
                 body = json.dumps({"ok": False, "error": str(e)}).encode()
