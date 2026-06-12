@@ -6,6 +6,8 @@
 
 **Applied to 1,000 jobs in 2 days. Fully autonomous. Open source.**
 
+> **🔱 This fork** (`siqi-custom` branch) adds features on top of upstream — see [Fork Additions](#fork-additions) below.
+
 [![PyPI version](https://img.shields.io/pypi/v/applypilot?color=blue)](https://pypi.org/project/applypilot/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
@@ -193,3 +195,51 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding standards, 
 ApplyPilot is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
 You are free to use, modify, and distribute this software. If you deploy a modified version as a service, you must release your source code under the same license.
+
+---
+
+## Fork Additions
+
+Features added in this fork (branch `siqi-custom`), on top of upstream:
+
+### Multi-role workspaces
+Run independent pipelines per target role (e.g. MLE / DS / AIE), each with its
+own resume, searches, profile, and database. Point `APPLYPILOT_DIR` at a
+workspace directory:
+
+```bash
+alias ap-mle='APPLYPILOT_DIR=$HOME/.applypilot-mle applypilot'
+applypilot check-dupes        # cross-workspace duplicate / double-apply check
+```
+
+### LaTeX resume tailoring
+Drop a `resume.tex` into the workspace and the tailor stage switches to LaTeX
+mode: the preamble never reaches the LLM, the body is rewritten and compiled
+with latexmk, and the page count is enforced (defaults to the base resume's
+page count; override with `RESUME_MAX_PAGES`). `resume.txt` is auto-generated
+from the `.tex` for the scoring stages and regenerates whenever the `.tex`
+changes.
+
+### Cross-workspace dashboard
+```bash
+applypilot overview --serve   # live dashboard at http://127.0.0.1:8765
+```
+Jobs per role over 1h/24h/72h, source platform and ATS breakdowns,
+applications per day/week, US East Coast tagging, posting-date capture from
+all discovery sources, multi-column sorting, ✕ dismiss and ✓ mark-applied
+buttons that persist to the workspace DB.
+
+### Hand-picked tailoring (token saver)
+```bash
+applypilot shortlist                      # interactive picker (★, east-first)
+applypilot run tailor --shortlist-only    # tailor only what you picked
+applypilot apply --shortlist-only         # apply only to what you picked
+```
+
+### LLM layer
+- Base + premium client tiers (`PREMIUM_LLM_MODEL` for tailor/cover)
+- OpenAI GPT-5-family compatibility (`max_completion_tokens`, reasoning-token
+  floor), transient-error retries, thread-safe parameter adaptation
+
+### Other commands
+`reset-db` (wipe and start fresh), `run --job-type/--eligible-only` filters.
