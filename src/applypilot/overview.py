@@ -514,13 +514,34 @@ function fmtPosted(h) {{  // day-granularity: boards only expose the date
   return h < 24 ? "today" : Math.round(h/24)+"d";
 }}
 
+// Collapse the per-workspace rows into one row per unique job (URL). A job
+// matched by several roles becomes a single entry whose `roles` lists them
+// and whose score is the best across roles -- so the table never shows the
+// same posting 2-3 times, and one click removes exactly one visible row.
+function dedupe(list) {{
+  const byKey = new Map();
+  for (const j of list) {{
+    const cur = byKey.get(j.key);
+    if (!cur) {{
+      byKey.set(j.key, {{...j, roles: [{{role: j.role, color: j.color}}]}});
+      continue;
+    }}
+    cur.roles.push({{role: j.role, color: j.color}});
+    if ((j.score ?? -1) > (cur.score ?? -1)) {{        // keep best-scoring copy's fields
+      const roles = cur.roles;
+      Object.assign(cur, j, {{roles}});
+    }}
+    if (j.status === "applied") cur.status = "applied"; // applied in any role = applied
+    if (j.age_h != null && (cur.age_h == null || j.age_h < cur.age_h)) cur.age_h = j.age_h;
+    if (j.shortlisted) cur.shortlisted = true;
+  }}
+  return [...byKey.values()];
+}}
+
 function render() {{
-  // Workspace-overlap counts for the ×N badge (computed on the live dataset)
-  const dupCount = new Map();
-  DATA.forEach(j => dupCount.set(j.key, (dupCount.get(j.key) || 0) + 1));
-  const rows = DATA.filter(j => !lsHidden.has(j.key))
+  const rows = dedupe(DATA.filter(j => !lsHidden.has(j.key)))
     .filter(j => j[basis] != null && j[basis] <= win)
-    .filter(j => role === "__all__" || j.role === role)
+    .filter(j => role === "__all__" || j.roles.some(r => r.role === role))
     .filter(j => !appliedOnly || j.status === "applied")
     .filter(j => !eastOnly || j.east)
     .filter(j => lvl === "__all__" || j.level === lvl);
@@ -536,11 +557,10 @@ function render() {{
   }});
   document.getElementById("jobs").innerHTML = rows.map(j => `
     <tr>
-      <td><span class="role-tag" style="color:${{j.color}}">${{j.role.toUpperCase()}}</span></td>
+      <td>${{j.roles.map(r => `<span class="role-tag" style="color:${{r.color}}">${{r.role.toUpperCase()}}</span>`).join(" ")}}</td>
       <td class="muted">${{fmtAge(j.age_h)}}</td>
       <td class="muted">${{fmtPosted(j.posted_h)}}</td>
-      <td>${{j.shortlisted ? '<span class="star">★</span> ' : ''}}<a href="${{j.url}}" target="_blank">${{j.title}}</a>${{
-          dupCount.get(j.key) > 1 ? ` <span class="dup-badge" title="appears in ${{dupCount.get(j.key)}} role workspaces">×${{dupCount.get(j.key)}}</span>` : ''}}
+      <td>${{j.shortlisted ? '<span class="star">★</span> ' : ''}}<a href="${{j.url}}" target="_blank">${{j.title}}</a>
           <div class="muted">${{j.location}}${{j.east ? ' <span class="pill east">美东</span>' : ''}}</div></td>
       <td><span class="pill ${{j.level === "unclear" ? "lvl-unclear" : j.level}}">${{
           j.level === "junior" ? "NG ✓" : j.level}}</span></td>
@@ -556,7 +576,8 @@ function render() {{
     </tr>`).join("");
   let note = rows.length + " job(s)";
   if (basis === "posted_h") {{
-    const unknown = DATA.filter(j => j.posted_h == null).length;
+    const unknown = dedupe(DATA.filter(j => !lsHidden.has(j.key)))
+      .filter(j => j.posted_h == null).length;
     if (unknown) note += ` (${{unknown}} hidden: no posting date)`;
   }}
   document.getElementById("count").textContent = note;
