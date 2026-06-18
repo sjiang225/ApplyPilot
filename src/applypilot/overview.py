@@ -145,7 +145,10 @@ def collect_stats(role: str, db_path: Path, now: datetime) -> dict:
             if ts >= cutoffs[h]:
                 window_counts[h] += 1
                 window_sites[h][site] = window_sites[h].get(site, 0) + 1
-        if ts >= cutoffs[72]:
+        # Include ALL discovered jobs in the table data (the UI defaults to a
+        # 72h window but lets you widen to 7d / 30d / All). Nothing is ever
+        # deleted from the DB -- only the view is windowed.
+        if True:
             age_h = (now - ts).total_seconds() / 3600
             # date_posted is day-granularity (boards don't expose the hour).
             # Encode as full days so "posted today" (0h) matches any sub-24h
@@ -415,12 +418,15 @@ td a:hover {{ text-decoration:underline; }}
 <div class="cols">{ats_cols}</div>
 {_applied_history_html(all_stats, colors, now)}
 
-<h2>Jobs from the last 72h</h2>
+<h2>Jobs <span class="muted" style="text-transform:none">(default: last 72h — widen below)</span></h2>
 <div class="fbar">
+  <button class="fbtn" data-tw="999999">All</button>
+  <button class="fbtn" data-tw="720">30d</button>
+  <button class="fbtn" data-tw="168">7d</button>
   <button class="fbtn active" data-tw="72">72h</button>
   <button class="fbtn" data-tw="24">24h</button>
   <button class="fbtn" data-tw="1">1h</button>
-  <input type="number" id="customh" min="1" max="72" placeholder="custom h"
+  <input type="number" id="customh" min="1" placeholder="custom h"
          style="width:84px;background:#fff;color:#1f2328;border:1px solid #ddd9d1;
                 border-radius:7px;padding:5px 10px;font-size:12px">
   <span style="width:14px"></span>
